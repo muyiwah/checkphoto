@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.local
+.env.*.local
+.firebase/
+*.log
+.DS_Store
+# Never commit App Check debug tokens or service-account keys
+*debug-token*
+service-account*.json
