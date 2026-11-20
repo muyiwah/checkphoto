@@ -1,4 +1,6 @@
 node_modules/
+# copied from node_modules by scripts/copy-wasm.mjs
+public/wasm/
 dist/
 coverage/
 .env
@@ -10,3 +12,5 @@ coverage/
 # Never commit App Check debug tokens or service-account keys
 *debug-token*
 service-account*.json
+# AI-generated test faces, never commit
+public/test-faces/
