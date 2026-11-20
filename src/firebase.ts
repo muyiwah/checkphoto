@@ -1,5 +1,5 @@
 /**
- * Firebase bootstrap: app, App Check (reCAPTCHA v3; debug token on localhost)
+ * Firebase bootstrap: app, App Check (reCAPTCHA Enterprise / Fraud Defense; debug token on localhost)
  * and the AI Logic instance (Gemini Developer API backend).
  *
  * Config comes from Vite env vars (see `.env.example`). The web config is
@@ -7,7 +7,7 @@
  */
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 
 const env = import.meta.env;
 
@@ -36,11 +36,14 @@ export function getFirebase(): { app: FirebaseApp; ai: AI } {
 
   const siteKey = env.VITE_RECAPTCHA_SITE_KEY as string | undefined;
   if (siteKey) {
-    if (env.DEV && env.VITE_APPCHECK_DEBUG === 'true') {
-      // Prints a debug token in the console; register it in App Check → Manage debug tokens.
-      (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    const debug = env.VITE_APPCHECK_DEBUG as string | undefined;
+    if (env.DEV && debug && debug !== 'false') {
+      // "true": the SDK makes a token and prints it in the console. A UUID: use that token
+      // (kept in the git-ignored .env.local). Either way, register it in App Check → Manage debug tokens.
+      (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }).FIREBASE_APPCHECK_DEBUG_TOKEN =
+        debug === 'true' ? true : debug;
     }
-    initializeAppCheck(app, { provider: new ReCaptchaV3Provider(siteKey), isTokenAutoRefreshEnabled: true });
+    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled: true });
   } else {
     console.warn('App Check is off: set VITE_RECAPTCHA_SITE_KEY. AI Logic calls fail once App Check is enforced.');
   }
