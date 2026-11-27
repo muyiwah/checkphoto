@@ -12,6 +12,27 @@ import { HybridRouter, type Availability, type ModelBackend, type ModelRequest, 
 /** Chrome's built-in Prompt API global (present in Chrome 138+ desktop when enabled). */
 interface ChromeLanguageModel {
   availability(options?: { expectedInputs?: { type: string }[] }): Promise<Availability>;
+  create(options?: {
+    expectedInputs?: { type: string }[];
+    monitor?: (m: EventTarget) => void;
+  }): Promise<{ destroy?: () => void }>;
+}
+
+/**
+ * Starts Chrome's one-time Gemini Nano download (2–4 GB) and reports progress
+ * (0–1). Chrome only allows this from a user click, so call it from a button
+ * handler. Asks for text + image so one download covers photo checks too.
+ */
+export async function downloadOnDeviceModel(onProgress: (fraction: number) => void): Promise<void> {
+  const lm = chromeLanguageModel();
+  if (!lm?.create) throw new Error("This browser doesn't have Chrome's built-in Prompt API (use desktop Chrome 138+).");
+  const session = await lm.create({
+    expectedInputs: [{ type: 'text' }, { type: 'image' }],
+    monitor(m) {
+      m.addEventListener('downloadprogress', (e) => onProgress((e as Event & { loaded: number }).loaded));
+    },
+  });
+  session.destroy?.();
 }
 
 const chromeLanguageModel = (): ChromeLanguageModel | undefined =>
