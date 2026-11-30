@@ -4,6 +4,8 @@ Check and fix a passport or visa photo in the browser **before** you submit it. 
 
 Built for Google's **#BuildHybridAI** hackathon (web / Chrome).
 
+**Try it live: https://photocheck-hybrid.web.app** (tap “Try a sample photo”)
+
 ## What it does
 
 1. **Pick a document** from 21 country and document specifications.
