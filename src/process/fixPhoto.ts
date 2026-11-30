@@ -41,6 +41,8 @@ export interface FixedPhoto {
   gain: number;
   faces: number;
   crop: CropBox;
+  /** Top of the head and chin, as fractions of the finished photo's height. */
+  headLines: { top: number; bottom: number };
 }
 
 export async function fixPhoto(file: Blob, spec: PhotoSpec, backgroundHex: string): Promise<FixedPhoto> {
@@ -133,6 +135,10 @@ export async function fixPhoto(file: Blob, spec: PhotoSpec, backgroundHex: strin
     gain,
     faces,
     crop,
+    headLines: {
+      top: (head.crownY - crop.rect.top) / crop.rect.height,
+      bottom: (head.chinY - crop.rect.top) / crop.rect.height,
+    },
   };
 }
 

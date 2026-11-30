@@ -14,7 +14,7 @@ import {
   type RoutedResult,
   type RouteStats,
 } from './ai/router';
-import { buildChecklist, type CheckItem, type CheckStatus } from './analysis/checklist';
+import { buildChecklist, type CheckItem } from './analysis/checklist';
 import { measurePhoto, type PhotoMeasurement } from './analysis/measurePhoto';
 import { CLOUD_MODEL, getFirebase, isFirebaseConfigured } from './firebase';
 import { toAiImage } from './process/aiImage';
@@ -22,6 +22,7 @@ import { exportAll, type Exports } from './process/exporters';
 import { fixPhoto, NoFaceError, type FixedPhoto } from './process/fixPhoto';
 import { BUNDLED_SPECS, flag, isVerified, sizeLabel } from './specs';
 import { rangeLabel } from './specs/spec';
+import { CheckList, Lightbox, MeasuredPhoto, Progress, useRevealScroll } from './ui';
 
 const STATS_KEY = 'photocheck.routeStats';
 const SAMPLE_URL = `${import.meta.env.BASE_URL}samples/sample-portrait.jpg`;
@@ -36,44 +37,9 @@ function loadStats(): RouteStats {
   return { onDevice: 0, cloud: 0 };
 }
 
-const STATUS_ICON: Record<CheckStatus, string> = { pass: '✓', warn: '!', fail: '✕', pending: '?' };
-const STATUS_WORD: Record<CheckStatus, string> = { pass: 'Passed', warn: 'Check', fail: 'Failed', pending: 'Not checked' };
-
 /** The measured facts, as plain lines for the AI prompt (the AI judges; it must not re-measure). */
 function factLines(checks: CheckItem[]): string[] {
   return checks.filter((c) => c.source === 'measured' && c.detail).map((c) => `${c.label}: ${c.detail}`);
-}
-
-function summary(checks: CheckItem[]): { status: CheckStatus; text: string } {
-  const count = (s: CheckStatus) => checks.filter((c) => c.status === s).length;
-  const fail = count('fail');
-  const look = count('warn') + count('pending');
-  if (fail) return { status: 'fail', text: `${fail} to fix${look ? `, ${look} to look at` : ''}` };
-  if (look) return { status: 'warn', text: `${look} to look at` };
-  return { status: 'pass', text: 'All of these checks passed' };
-}
-
-function CheckList({ checks }: { checks: CheckItem[] }) {
-  const s = summary(checks);
-  return (
-    <>
-      <p className={`verdict ${s.status}`}>{s.text}</p>
-      <ul className="checks">
-        {checks.map((c) => (
-          <li key={c.id}>
-            <span className={`dot ${c.status}`} role="img" aria-label={STATUS_WORD[c.status]}>
-              {STATUS_ICON[c.status]}
-            </span>
-            <div>
-              <strong>{c.label}</strong>
-              {c.detail && <p>{c.detail}</p>}
-              {c.fix && c.status !== 'pass' && <p className="fix">{c.fix}</p>}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
 }
 
 interface FixedView {
@@ -108,12 +74,18 @@ export default function App() {
   const [onDevice, setOnDevice] = useState<Availability | 'checking'>('checking');
   const [nanoProgress, setNanoProgress] = useState<number | null>(null);
   const [stats, setStats] = useState<RouteStats>(loadStats);
+  const [dragging, setDragging] = useState(false);
+  const [showLines, setShowLines] = useState(true);
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  const [saved, setSaved] = useState<Record<string, boolean>>({});
   /** Bumped whenever the photo, document or background changes, so late results are dropped. */
   const version = useRef(0);
 
   function resetResults() {
     version.current++;
     setFixed(null);
+    setSaved({});
+    setZoom(null);
     setFixing(false);
     setReview(null);
     setReviewing(false);
@@ -152,6 +124,7 @@ export default function App() {
 
   function drop(e: DragEvent) {
     e.preventDefault();
+    setDragging(false);
     choosePhoto(e.dataTransfer.files[0] ?? null);
   }
 
@@ -286,6 +259,10 @@ export default function App() {
     }
   }
 
+  const measureRef = useRevealScroll<HTMLElement>(file);
+  const fixedRef = useRevealScroll<HTMLDivElement>(fixed);
+  const reviewRef = useRevealScroll<HTMLDivElement>(review);
+
   const hasFace = Boolean(measure && measure.checks.length > 0);
   const measuredOnly = (checks: CheckItem[]) => checks.filter((c) => c.source === 'measured');
 
@@ -297,7 +274,16 @@ export default function App() {
         <p className="privacy">🔒 Measuring and fixing happen in your browser. Your photo only goes to the cloud if you allow it.</p>
       </header>
 
-      <section className="card">
+      <Progress
+        steps={[
+          { label: 'Document', target: 'step-document', done: Boolean(file), open: true },
+          { label: 'Photo', target: 'step-photo', done: Boolean(file), open: true },
+          { label: 'Fix', target: 'step-fix', done: Boolean(fixed), open: Boolean(file) },
+          { label: 'AI review', target: 'step-review', done: Boolean(review), open: hasFace },
+        ]}
+      />
+
+      <section className="card" id="step-document">
         <h2><span className="step">1</span> Choose your document</h2>
         <label htmlFor="spec" className="sr-only">Document</label>
         <select id="spec" value={specId} onChange={(e) => chooseSpec(e.target.value)}>
@@ -307,7 +293,7 @@ export default function App() {
             </option>
           ))}
         </select>
-        <div className="chips">
+        <div className="chips" key={specId}>
           <span>Size {sizeLabel(spec)}</span>
           <span>Head {rangeLabel(spec.headHeight)}</span>
           <span>Background: {spec.backgrounds.map((b) => b.name.toLowerCase()).join(' or ')}</span>
@@ -320,12 +306,27 @@ export default function App() {
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="step-photo">
         <h2><span className="step">2</span> Add a photo</h2>
-        <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
-          {preview && <img src={preview} alt="Your photo" />}
+        <div
+          className={`drop ${dragging ? 'dragging' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
+          onDrop={drop}
+        >
+          {preview && (
+            <button className="thumb" onClick={() => setZoom({ src: preview, alt: 'Your photo' })} aria-label="Enlarge your photo">
+              <img src={preview} alt="Your photo" />
+              {(measuring || fixing || reviewing) && <span className="scan" aria-hidden="true" />}
+            </button>
+          )}
           <div>
-            <p className="muted">A front-on JPEG or PNG with space around your head works best.</p>
+            <p className="muted">
+              {dragging ? 'Drop your photo here.' : 'A front-on JPEG or PNG with space around your head works best.'}
+            </p>
             <div className="row">
               <label className="button">
                 {file ? 'Choose another photo' : 'Choose a photo'}
@@ -348,9 +349,14 @@ export default function App() {
       </section>
 
       {file && (
-        <section className="card" aria-live="polite">
+        <section className="card" id="step-fix" ref={measureRef} aria-live="polite">
           <h2><span className="step">3</span> Measure and fix <span className="badge">💻 On this device</span></h2>
-          {measuring && <p className="muted">Measuring… the first photo takes a little longer while the face model loads.</p>}
+          {(measuring || fixing) && (
+            <p className="busy">
+              <span className="spinner" aria-hidden="true" />
+              {fixing ? 'Fixing your photo…' : 'Measuring… the first photo takes a little longer while the face model loads.'}
+            </p>
+          )}
           {measure && !hasFace && <p className="alert">No face found. Use a clear, front-on photo with your whole head in view.</p>}
           {measure && measure.faces > 1 && <p className="notice">{measure.faces} faces found. Only one person may be in the photo.</p>}
           {measure && hasFace && (
@@ -368,22 +374,36 @@ export default function App() {
                     <option key={b.hex} value={b.hex}>{b.name}</option>
                   ))}
                 </select>
-                <button disabled={fixing} onClick={fix}>{fixing ? 'Fixing…' : fixed ? 'Fix again' : 'Fix my photo'}</button>
+                <button className={!fixed && !fixing ? 'nudge' : undefined} disabled={fixing} onClick={fix}>{fixing ? 'Fixing…' : fixed ? 'Fix again' : 'Fix my photo'}</button>
               </div>
             </>
           )}
 
           {fixed && (
-            <>
+            <div className="results" ref={fixedRef}>
               <div className="compare">
                 <figure>
-                  <img src={preview ?? undefined} alt="Before" />
+                  <button className="zoom" onClick={() => preview && setZoom({ src: preview, alt: 'Before' })} aria-label="Enlarge the before photo">
+                    <img src={preview ?? undefined} alt="Before" />
+                  </button>
                   <figcaption>Before</figcaption>
                 </figure>
                 <figure>
-                  <img src={fixed.urls.print} alt="After fixing" />
+                  <button className="zoom" onClick={() => setZoom({ src: fixed.urls.print, alt: 'After fixing' })} aria-label="Enlarge the fixed photo">
+                    <MeasuredPhoto
+                      src={fixed.urls.print}
+                      alt="After fixing"
+                      lines={showLines ? { ...fixed.photo.headLines, label: `${fixed.photo.facts.headMm.toFixed(1)} mm` } : null}
+                    />
+                  </button>
                   <figcaption>After</figcaption>
                 </figure>
+              </div>
+              <div className="row center">
+                <button className="chip" aria-pressed={showLines} onClick={() => setShowLines(!showLines)}>
+                  📏 {showLines ? 'Hide' : 'Show'} head measurement
+                </button>
+                <span className="muted">Tap a photo to enlarge it.</span>
               </div>
               <CheckList checks={measuredOnly(fixed.checks)} />
               <p className="muted">
@@ -393,21 +413,24 @@ export default function App() {
               </p>
               <p className="muted">Some authorities do not accept digitally edited photos, including replaced backgrounds. Check the official rules.</p>
               <div className="row">
-                <a className="button" href={fixed.urls.print} download="photocheck-print.jpg">Print photo</a>
-                <a className="button" href={fixed.urls.upload} download="photocheck-upload.jpg">
-                  Upload file ({Math.round(fixed.exports.upload.kb)} KB)
-                </a>
-                <a className="button" href={fixed.urls.sheet} download="photocheck-4x6-sheet.jpg">
-                  4×6 sheet ({fixed.exports.sheet.photos} photos)
-                </a>
+                {[
+                  { id: 'print', file: 'photocheck-print.jpg', label: 'Print photo', href: fixed.urls.print },
+                  { id: 'upload', file: 'photocheck-upload.jpg', label: `Upload file (${Math.round(fixed.exports.upload.kb)} KB)`, href: fixed.urls.upload },
+                  { id: 'sheet', file: 'photocheck-4x6-sheet.jpg', label: `4×6 sheet (${fixed.exports.sheet.photos} photos)`, href: fixed.urls.sheet },
+                ].map((d) => (
+                  <a key={d.id} className="button" href={d.href} download={d.file} onClick={() => setSaved((v) => ({ ...v, [d.id]: true }))}>
+                    {saved[d.id] ? '✓ ' : '⬇ '}
+                    {d.label}
+                  </a>
+                ))}
               </div>
-            </>
+            </div>
           )}
         </section>
       )}
 
       {file && hasFace && (
-        <section className="card" aria-live="polite">
+        <section className="card" id="step-review" aria-live="polite">
           <h2><span className="step">4</span> AI review</h2>
           <p>
             Measuring can't judge expression, glasses, head coverings or shadows. The AI reviews your{' '}
@@ -436,8 +459,21 @@ export default function App() {
           )}
           {!router && <p className="notice">AI review is not set up in this copy of PhotoCheck.</p>}
           {aiError && <p className="alert" role="alert">{aiError}</p>}
+          {reviewing && (
+            <div className="busy">
+              <span className="spinner" aria-hidden="true" />
+              Checking expression, glasses, shadows and more…
+            </div>
+          )}
+          {reviewing && (
+            <div className="skeleton" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+          )}
           {review && (
-            <>
+            <div className="results" ref={reviewRef}>
               <p className="route">
                 <span className="badge">
                   {review.route.where === 'on-device' ? '💻 Reviewed on this device (Gemini Nano)' : '☁️ Reviewed in the cloud (Gemini)'}
@@ -446,10 +482,12 @@ export default function App() {
               </p>
               <CheckList checks={review.checks} />
               <p className="muted">This reviewed your {review.subject} photo. AI can be wrong.</p>
-            </>
+            </div>
           )}
         </section>
       )}
+
+      <Lightbox photo={zoom} onClose={() => setZoom(null)} />
 
       <footer>
         <p>AI reviews in this browser: {stats.onDevice} on this device · {stats.cloud} in the cloud.</p>
