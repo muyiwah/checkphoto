@@ -184,7 +184,8 @@ export function buildChecklist(spec: PhotoSpec, f: MeasuredFacts): CheckItem[] {
   }
 
   // Resolution
-  if (f.dpi >= spec.printDpi) {
+  // Compare what the message shows: 299.7 dpi is 300, not "300, needs 300".
+  if (Math.round(f.dpi) >= spec.printDpi) {
     m('resolution', 'Sharp enough to print', 'pass');
   } else {
     m('resolution', 'Sharp enough to print', 'warn',

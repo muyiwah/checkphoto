@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUNDLED_SPECS } from '../specs';
 import type { PhotoSpec } from '../specs/spec';
 import { fitJpeg } from './fitJpeg';
-import { applyGain, compositeOver, gainFor, hairTopFromMask, hexToRgb, meanLuma } from './pixels';
+import { applyGain, compositeOver, exposureGain, hairTopFromMask, hexToRgb, highlightLuma } from './pixels';
 import { clipCrop, exportSize, sheetLayout } from './renderPlan';
 
 const base = BUNDLED_SPECS.find((s) => s.widthMm === 35 && s.heightMm === 45)!;
@@ -134,14 +134,18 @@ describe('pixels', () => {
     expect(hairTopFromMask(new Float32Array(100), 10, 10, 5, 2)).toBeNull();
   });
 
-  it('gainFor brightens dark faces, calms bright ones, and leaves good light alone', () => {
-    expect(gainFor(100)).toBeGreaterThan(1);
-    expect(gainFor(200)).toBeLessThan(1);
-    expect(gainFor(135)).toBe(1);
-    expect(gainFor(138)).toBe(1);
-    expect(gainFor(20)).toBe(1.35);
-    expect(gainFor(250)).toBe(0.85);
-    expect(gainFor(0)).toBe(1);
+  it('leaves a well-exposed photo alone, however dark the face is', () => {
+    // Mostly very dark pixels (a dark face and hair) in front of a bright wall.
+    const px = new Uint8ClampedArray(400);
+    for (let i = 0; i < 100; i++) px.fill(i < 80 ? 60 : 235, i * 4, i * 4 + 4);
+    expect(exposureGain(highlightLuma(px))).toBe(1);
+  });
+
+  it('brightens only dim photos, within limits, and never darkens', () => {
+    expect(exposureGain(180)).toBeCloseTo(220 / 180);
+    expect(exposureGain(90)).toBe(1.35);
+    expect(exposureGain(255)).toBe(1);
+    expect(exposureGain(0)).toBe(1);
   });
 
   it('applyGain scales RGB and clamps', () => {
@@ -150,12 +154,6 @@ describe('pixels', () => {
     expect([...px]).toEqual([120, 240, 255, 255]);
   });
 
-  it('meanLuma averages a region', () => {
-    const w = 2;
-    const px = new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
-    expect(meanLuma(px, w, 0, 0, 1, 2)).toBeCloseTo(255, 0);
-    expect(meanLuma(px, w, 0, 0, 2, 2)).toBeCloseTo(127.5, 0);
-  });
 });
 
 describe('fitJpeg', () => {
@@ -178,6 +176,12 @@ describe('fitJpeg', () => {
   it('reports failure when even the lowest quality is too big', async () => {
     const r = await fitJpeg(encode, { maxKb: 10 });
     expect(r.ok).toBe(false);
+  });
+
+  it('uses full quality when needed to reach the minimum size', async () => {
+    const r = await fitJpeg(encode, { minKb: 98 });
+    expect(r.quality).toBe(1);
+    expect(r.ok).toBe(true);
   });
 
   it('reports failure when the file is under the minimum even at the highest quality', async () => {

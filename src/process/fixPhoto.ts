@@ -11,7 +11,7 @@ import { measureFace } from '../analysis/faceMeasure';
 import { sampleLight } from '../analysis/lighting';
 import { cropDpi, cropFits, cropForHead, placementFor, withHairTop, type CropBox } from '../geometry/crop';
 import type { PhotoSpec } from '../specs/spec';
-import { applyGain, compositeOver, gainFor, hairTopFromMask, hexToRgb, meanLuma } from './pixels';
+import { applyGain, compositeOver, exposureGain, hairTopFromMask, hexToRgb, highlightLuma } from './pixels';
 import { clipCrop, exportSize, type Size } from './renderPlan';
 import { personMask } from './segmenter';
 
@@ -77,10 +77,10 @@ export async function fixPhoto(file: Blob, spec: PhotoSpec, backgroundHex: strin
   const head = withHairTop(measured.head, hairTop);
   const crop = cropForHead(head, spec);
 
-  // Brightness: judge the face, then adjust the whole image (the background is replaced afterwards).
+  // Brightness: correct only an under-exposed photo (judged before the background is replaced).
   const img = ctx.getImageData(0, 0, W, H);
   const fb = measured.faceBox;
-  const gain = gainFor(meanLuma(img.data, W, fb.left + fb.width * 0.2, fb.top + fb.height * 0.25, fb.left + fb.width * 0.8, fb.top + fb.height * 0.9));
+  const gain = exposureGain(highlightLuma(img.data));
   applyGain(img.data, gain);
   if (mask) compositeOver(img.data, mask, hexToRgb(backgroundHex));
   ctx.putImageData(img, 0, 0);

@@ -24,8 +24,14 @@ export async function fitJpeg(
 ): Promise<FitResult> {
   const top = await encode(highest);
   const tooBig = (b: Blob) => limits.maxKb !== undefined && kb(b) > limits.maxKb;
+  const tooSmall = (x: Blob) => limits.minKb !== undefined && kb(x) < limits.minKb;
   if (!tooBig(top)) {
-    return { blob: top, quality: highest, ok: limits.minKb === undefined || kb(top) >= limits.minKb };
+    // A plain background compresses very well: if the file is under the form's minimum, use full quality.
+    if (tooSmall(top) && highest < 1) {
+      const full = await encode(1);
+      if (!tooBig(full)) return { blob: full, quality: 1, ok: !tooSmall(full) };
+    }
+    return { blob: top, quality: highest, ok: !tooSmall(top) };
   }
   const floor = await encode(lowest);
   if (tooBig(floor)) return { blob: floor, quality: lowest, ok: false };

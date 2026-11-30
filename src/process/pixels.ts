@@ -57,30 +57,34 @@ export function hairTopFromMask(
   return null;
 }
 
-/** Mean Rec. 601 luma (0–255) of the pixels inside a rectangle. */
-export function meanLuma(rgba: ArrayLike<number>, w: number, x0: number, y0: number, x1: number, y1: number): number {
-  let sum = 0;
-  let n = 0;
-  for (let y = Math.floor(y0); y < y1; y++) {
-    for (let x = Math.floor(x0); x < x1; x++) {
-      const o = (y * w + x) * 4;
-      sum += 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
-      n++;
-    }
+/**
+ * The luma level (0-255, Rec. 601) that only the brightest 2 % of the whole
+ * photo exceeds. It tells how well the photo was exposed without looking at
+ * how light or dark the face is.
+ */
+export function highlightLuma(rgba: ArrayLike<number>, fraction = 0.02): number {
+  const hist = new Array<number>(256).fill(0);
+  const n = Math.floor(rgba.length / 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    hist[Math.round(0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2])]++;
   }
-  return n ? sum / n : 0;
+  let above = 0;
+  for (let v = 255; v >= 0; v--) {
+    above += hist[v];
+    if (above > n * fraction) return v;
+  }
+  return 0;
 }
 
 /**
- * Gain that moves the face towards a natural mid-brightness. Limited to
- * 0.85–1.35 so a dark-skinned face is never washed out and a good photo is
- * barely touched (within 8 % of the target = leave alone).
+ * Brightens only an under-exposed photo: one where even the highlights are dim.
+ * It never aims the face at a target brightness, because that changes skin tone,
+ * which passport rules forbid. It never darkens, and brightens by at most 1.35x.
  */
-export function gainFor(faceMean: number, target = 135): number {
-  if (faceMean <= 0) return 1;
-  const g = target / faceMean;
-  if (Math.abs(g - 1) < 0.08) return 1;
-  return Math.min(1.35, Math.max(0.85, g));
+export function exposureGain(highlight: number): number {
+  if (highlight <= 0 || highlight >= 200) return 1;
+  return Math.min(1.35, 220 / highlight);
 }
 
 /** Multiplies RGB by `gain` in place (clamped by the array type). */

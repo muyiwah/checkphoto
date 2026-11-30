@@ -14,3 +14,9 @@ coverage/
 service-account*.json
 # AI-generated test faces, never commit
 public/test-faces/
+
+# Private notes and submission drafts: kept on this computer only
+CLAUDE.md
+docs/start-on-another-pc.md
+docs/devpost-draft.md
+docs/firebase-setup.md
